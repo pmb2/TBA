@@ -41,16 +41,38 @@ nothing unverified is shipped.
   model (~14.8 GB) beside Qwen's 20.4 GB. Qwen prefill fell from ~1.9k to
   ~190 tok/s and a 17.9k-token G-Bot prompt hit the 95 s stream stall. With the
   fallback on Qwen, a 17,607-token / 29-tool streaming request through OmniRoute
-  completed in 12.3 s and no Ollama model was loaded.
+  completed in 12.3 s (5.8 s warm) and no Ollama model was loaded. Re-verified
+  2026-12-15: `hermes-workhorse-combo` exhausted, logged `GLOBAL_FALLBACK`, and
+  returned `qwen4-35b-a3b-obliterated` in ~1 s with no Ollama process.
 - **Local emergency tier disabled (2026-12-15):** `OMNIROUTE_LOCAL_FALLBACK=false`
-  in `OmniRoute\.env`. The tier fires on *any* failed combo and auto-spawns
-  Ollama on `127.0.0.1:11434`; with only ~0.5 GB of VRAM free it loaded a 27B
-  model beside Qwen (the 13:26 contention event) and could wait up to 180 s for
-  a model that can never serve G-Bot's 17k prompts inside the 95 s window. The
-  `ollama-local` provider row stays configured for manual use, but OmniRoute no
-  longer starts it. When Qwen is down the watchdog restores it in ~14 s, so a
-  fail-fast error is safer than a competing model. Re-enable only with
-  `OMNIROUTE_LOCAL_FALLBACK=true` and a fallback model that fits beside Qwen.
+  in the NSSM service environment (`nssm get OmniRoute AppEnvironmentExtra`) and
+  in both `.env` files. NSSM is authoritative: its env overrides `.env` because
+  dotenv does not replace existing process variables, so editing `.env` alone had
+  no effect. The tier fires on *any* failed combo and auto-spawns Ollama on
+  `127.0.0.1:11434`; with only ~0.5 GB of VRAM free it loaded a 27B model beside
+  Qwen (the 13:26 contention event) and could wait up to 180 s for a model that
+  can never serve G-Bot's 17k prompts inside the 95 s window. The `ollama-local`
+  provider row stays configured for manual use, but OmniRoute no longer starts
+  it. When Qwen is down the watchdog restores it in ~14 s, so a fail-fast error
+  is safer than a competing model. Re-enable only with
+  `OMNIROUTE_LOCAL_FALLBACK=true` in the NSSM env and a fallback model that fits
+  beside Qwen. Live check: an `ollama-local/*` request now logs
+  `Local model not ready (...): local fallback disabled` and starts no process.
+
+### Live deployment paths (standalone)
+
+- The service runs `.build\next\standalone\server.js`, which `chdir`s into that
+  directory. The live `.env` is `.build\next\standalone\.env`; the live DB is
+  `.build\next\standalone\data\storage.sqlite`. The repo-root `.env` and
+  `.build-data\storage.sqlite` are staging copies, not what the running process
+  reads.
+- NSSM `AppEnvironmentExtra` overrides `.env`. Change service-level env with
+  `nssm set OmniRoute AppEnvironmentExtra` (elevated) and restart; `.env` edits
+  alone can be silently ignored.
+- The updater snapshots live data to `.build-data` before a rebuild, then copies
+  it into the new standalone output. A fix applied only to the live DB survives
+  the next build, but a fix applied only to `.build-data` does not affect the
+  running service until that build.
 
 ### Build environment note (Windows)
 - SWC native binding cache must not inherit AppContainer/Users write ACEs under
