@@ -34,6 +34,15 @@ nothing unverified is shipped.
   `emergencyFallbackTried`). `next.config.mjs` has
   `typescript.ignoreBuildErrors: true`, so the build shipped it unnoticed — check
   `omniroute-svc-err.log` for `ReferenceError` after upgrades.
+- **Global fallback (2026-12-15):** `globalFallbackModel` must stay
+  `llama-cpp/qwen4-35b-a3b-obliterated`. It was
+  `ollama-local/huihui_ai/qwen3.5-abliterated:27b`, so any failed utility request
+  (e.g. `ds/deepseek-v4-flash` with no DeepSeek credentials) loaded a 27B Ollama
+  model (~14.8 GB) beside Qwen's 20.4 GB. Qwen prefill fell from ~1.9k to
+  ~190 tok/s and a 17.9k-token G-Bot prompt hit the 95 s stream stall. With the
+  fallback on Qwen, a 17,607-token / 29-tool streaming request through OmniRoute
+  completed in 12.3 s and no Ollama model was loaded. The Ollama local tier
+  remains the last resort for when Qwen itself is unavailable.
 
 ### Build environment note (Windows)
 - SWC native binding cache must not inherit AppContainer/Users write ACEs under
@@ -94,6 +103,19 @@ nothing unverified is shipped.
 - Daily customization rebase + live deploy + changelog report in Dev chat.
 - OpenCode/local-model backup path that does **not** depend on OmniRoute during
   self-upgrades; shut sessions down when finished.
+
+## Scheduled tasks (windowless)
+
+- `G-Bot OmniRoute Update` and `G-Bot Upstream Sync` run with
+  `-WindowStyle Hidden` (set 2026-12-15 from inside the elevated update task).
+- `TBA-Qwen-Router-Watchdog` stays hidden via `wscript //B` + `-WindowStyle Hidden`.
+
+## OmniRoute fork pushes
+
+- The persistent `GITHUB_TOKEN` PAT cannot write repository contents to
+  `pmb2/OmniRoute` (403), but the gh OAuth keyring token can. Use
+  `gbot-ops\push-omniroute.ps1` for one-shot pushes. Commit `0515108158` is
+  published on `fork/local/main-v3.8.54`.
 
 ## Daily operating rules
 1. Verify canonical upstream + production targets before integrating.
