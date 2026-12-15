@@ -1,0 +1,158 @@
+﻿# TBA Customizations — OmniRoute & G-Bot
+
+Last updated: 2026-12-15
+
+This file is the standing inventory of local customizations that must survive
+upstream upgrades. Daily rebase/deploy work should re-apply every item here
+unless it conflicts with upstream, in which case the conflict is reported and
+nothing unverified is shipped.
+
+## OmniRoute (`C:\Users\TBA\OmniRoute` / worktree `gbot-ops\omni-integration-YYYYMMDD`)
+
+### Suggested models API + usage helper
+- **Why:** `/api/models/suggested` ranks live models by recent operator usage.
+- **What:** `src/app/api/models/suggested/route.ts` plus
+  `getModelUsageRows()` / `ModelUsageRow` in `src/lib/db/usageAnalytics.ts`.
+- **Upgrade rule:** If upstream renames analytics helpers, keep a per-model
+  aggregate that returns `{ provider, model, requests, successfulRequests, lastUsed }`.
+
+### Conflict resolutions carried from local v3.8.54 → upstream v3.8.55
+- Preserve local ModelSelectModal / SSE chat handler / chatHelpers behavior when
+  non-conflicting; document any dropped hunks in the daily changelog.
+
+### Local emergency fallback (Ollama)
+- **Why:** when every remote tier (including the global fallback) fails, serve
+  the request from a local Ollama model instead of returning an error.
+- **What:** `src/sse/handlers/chat.ts` `handleAdmittedChat` calls
+  `ensureLocalModelServer()` (starts Ollama on demand) and re-dispatches through
+  `handleSingleModelChat` with `emergencyFallbackTried: true`; provider row
+  `ollama-local` / "Local Fallback (Ollama)".
+- **2026-12-15 fix:** the fallback guard referenced `runtimeOptions`, which is
+  only in scope inside `handleSingleModelChat`, so every exhausted request logged
+  `ReferenceError: runtimeOptions is not defined` and skipped the fallback. The
+  redundant guard was removed (recursion is already blocked by
+  `emergencyFallbackTried`). `next.config.mjs` has
+  `typescript.ignoreBuildErrors: true`, so the build shipped it unnoticed — check
+  `omniroute-svc-err.log` for `ReferenceError` after upgrades.
+
+### Build environment note (Windows)
+- SWC native binding cache must not inherit AppContainer/Users write ACEs under
+  the profile tree. Use a private cache such as `C:\OmniRouteBuildCache\swc`
+  via `SWC_NATIVE_BINDING_CACHE`, and ensure
+  `node_modules\@swc\core\swc.win32-x64-msvc.node` exists (copy from
+  `@swc/core-win32-x64-msvc` when needed). Production updater uses `npm run build`,
+  not full-repo `tsc`.
+
+## Local Qwen router (`qwen4-35b-a3b-obliterated`, `127.0.0.1:9931`)
+
+- **Supervisor:** `gbot-ops\qwen-recovery\ensure-qwen.ps1`, launched windowless by
+  `ensure-qwen.vbs` from scheduled task `TBA-Qwen-Router-Watchdog` (every 5 min,
+  `MultipleInstances=IgnoreNew`, 3-minute cap, hidden).
+- **Preset** `gbot-ops\qwen-recovery\models.ini`: `max-context = 32768`,
+  `kv-capacity = 32768`, `max-concurrency = 2`, `kv-dtype = int8`,
+  `vision-residency = resident` (this model demands a resident vision tower —
+  `overlay` refuses to load), `load-on-startup = true`.
+- **Idle unload** `--unload-idle-seconds 86400` (was 900): avoids a ~14 s cold
+  load every 15 minutes.
+- **Measured effect:** state 937 MiB (was 3.75 GiB), WDDM spill 842 MiB (was
+  ~16 GiB), 16,036-token prefill 8.3 s at ~1.93k tok/s (was ~100 s / ~175 tok/s),
+  startup load 13.8 s (was 45.4 s). A 17k-token G-Bot prompt now finishes well
+  inside OmniRoute's 95 s content-stall window.
+- **Port ownership:** only the Qwen router may bind 9931. Leave
+  `Inkling llama-server autostart` Disabled (it also targets 9931).
+
+## G-Bot / Rakazo customizations (`ops/custom-rebase-*` worktrees)
+
+### Share conversation context (local-default)
+- Bot field `shareConversationContext` (nullable bool; null = auto share only
+  with local model endpoints).
+- DB migration `20261119120000_bot_share_conversation_context`.
+- Runtime gate in `run-assembly-context.ts` using `isLocalModelEndpoint`.
+- Bot settings SwitchRow + API/repository wiring.
+
+### Model suggestions
+- Core/API helpers under `packages/core|apps/api/.../model-suggestions.ts`.
+- Contracts: `ModelSuggestionSchema` / `ModelSuggestionsSchema` and
+  `models.suggested` RPC.
+- Chat model picker “Suggested” section.
+
+### Auth session longevity
+- better-auth `session.expiresIn` 30d / `updateAge` 1d so self-hosted sessions
+  survive multi-day sync/deploy cycles.
+
+### Vault values write-only
+- `vault.reveal` returns `FORBIDDEN` (`Vault values cannot be revealed.`).
+- `revealBotSecret` import removed from `apps/api/src/routes/bots.ts`; reveal
+  handler no longer reads or logs secret values. `requireIdentityConfirmation`
+  remains for webhook secret reveal.
+- **Why:** credentials are bot-use secrets; UI/API must not expose plaintext back.
+
+### Pending / requested
+- **Vision bridge:** when the selected chat model lacks image capability, use a
+  small local vision model (Inkling) to interpret attachments; show a purple/blue
+  image icon (not crossed-out) with tooltip naming the live bridge model.
+- Daily customization rebase + live deploy + changelog report in Dev chat.
+- OpenCode/local-model backup path that does **not** depend on OmniRoute during
+  self-upgrades; shut sessions down when finished.
+
+## Daily operating rules
+1. Verify canonical upstream + production targets before integrating.
+2. Rebase/reapply this inventory; never silently substitute models.
+3. Test/build through established production paths; verify live revision/health.
+4. Commit & push customization/docs often; roll back rather than ship failed updates.
+5. Keep Hermes Agent/gateway stopped; preserve archives only.
+
+## OmniRoute Vision / Modality Bridge (upstream feature — keep configured)
+
+OmniRoute already includes a vision-to-text bridge under:
+- `src/lib/guardrails/visionBridge*.ts` / `visionBridgeRouter.ts`
+- Settings UI: `src/app/(dashboard)/dashboard/settings/components/modalityBridge/*`
+- Settings keys: `visionBridgeEnabled`, `visionBridgeModel`, `visionBridgePrompt`,
+  `visionBridgeTimeout`, `visionBridgeMaxImages`, plus newer modality-bridge schema.
+
+**Operator intent for TBA:** when the selected chat/target model cannot accept
+images, bridge via a small local vision model (Inkling). The model selector must
+show a live purple/blue image icon (not a crossed-out/disabled image mark) with a
+tooltip like “Bridged by local model: <name>”.
+
+Upgrade rule: preserve bridge settings across OmniRoute upgrades; if upstream
+renames keys, migrate values rather than dropping them. Mirror the same UX in
+G-Bot’s chat model picker.
+
+## Self-upgrade resilience
+- Prefer OpenCode + local model as an OmniRoute-independent backup while
+  restarting G-Bot/OmniRoute. Explain thoroughly to that local model; close the
+  OpenCode session when finished.
+- Do not point the backup agent at the OmniRoute process being upgraded.
+- Daily job: rebase customizations, deploy through production paths, verify live
+  revisions/health, publish changelog in Dev chat, commit/push docs & patches.
+
+## 2026-12-04 integration notes
+- OmniRoute worktree: `C:\Users\TBA\gbot-ops\omni-integration-20261204`
+  branch `dev/integrate-20261204` (pushed to `pmb2`).
+- Restored `getModelUsageRows` for `/api/models/suggested` after merge.
+- Full-repo `tsc` is not the production gate (thousands of test errors); use
+  `npm run build` with `SWC_NATIVE_BINDING_CACHE=C:\OmniRouteBuildCache\swc`.
+- Host RAM frequently exhausted by local model servers (`ninfer-serve`,
+  `llama-server`, WSL). Pause heavy builds when FreeGiB < ~10.
+- Hermes gateway tasks still require elevation to disable
+  (`Hermes_Gateway_chief-of-staff`, `Hermes_Gateway_revenue-lead`,
+  `Hermes_Model_Sync`); archives exported under
+  `C:\Users\TBA\gbot-ops\hermes-retirement-20261204`.
+
+## G-Bot BridgedImageMark (chat model selector)
+- Files:
+  - `apps/web/src/components/models/BridgedImageMark.tsx`
+  - `apps/web/src/lib/models/vision-bridge.ts`
+  - `apps/web/src/pages/shell/chat/chat-model-picker.tsx`
+- Behavior: when `choice.images === false` and a local bridge model can be
+  resolved (Inkling preferred), show a violet Image icon with tooltip
+  `Bridged by local model: <name>` instead of crossed-out TextOnlyMark.
+- Runtime image interpretation still needs a server-side bridge (OmniRoute
+  vision bridge / future G-Bot attachment preprocessor). UI mark indicates the
+  intended live bridge.
+
+## OmniRoute build: Tailscale absolute path
+- `src/lib/tailscaleTunnel.ts` must join `C:\Program Files\Tailscale\*.exe` at
+  runtime. A string literal absolute path can make Turbopack panic during
+  `next build` while resolving module paths.
