@@ -150,6 +150,37 @@ nothing unverified is shipped.
   remains for webhook secret reveal.
 - **Why:** credentials are bot-use secrets; UI/API must not expose plaintext back.
 
+### Computer page-browser helper image (2026-12-22)
+- **Symptom:** G-Bot computer tasks / supervisor `POST /computers/:id/browser`
+  returned `Page browser unavailable or interrupted` and `purchase_check`
+  failed with `purchase_page_unreadable`; supervisor logs also showed
+  `env: 'gbot-focus-or-launch': No such file or directory`.
+- **Root cause:** `C:\Users\TBA\rakazo\.env` selected
+  `GBOT_COMPUTER_IMAGE=ghcr.io/elie222/rakazo/computer` +
+  `GBOT_COMPUTER_IMAGE_TAG=edge`. The `edge` image (built 2026-11-13) lacks
+  `/usr/local/bin/gbot-page-browser`, `/usr/local/bin/gbot-focus-or-launch`, and
+  `/usr/local/lib/gbot/session_hydrate.py`, which the supervisor expects in every
+  computer container.
+- **Fix:** rebuilt `gbot/computer:local` (base image plus all current
+  `infra\sandboxes\computer` helper/runtime files; helper is 155,359 bytes,
+  SHA256 `e27bb92715b4e8591983ed96d225145a1a3c2ac70fdcc3225dea8c924606fc5e`,
+  matching the worktree source; `session_hydrate.py`, `page_secrets.py`, and
+  `agent-browser 0.41.0` present). Switched `.env` to
+  `GBOT_COMPUTER_IMAGE=gbot/computer` / `GBOT_COMPUTER_IMAGE_TAG=local` (backup
+  `.env.bak-20261222-computer-image`) and recreated `rakazo-supervisor-1`;
+  `/health` reports `{"ok":true,"image":"gbot/computer:local"}`.
+  Note: a full `docker build` of the computer Dockerfile was cancelled after
+  slow apt mirrors exceeded 15 minutes; the verified image was produced by an
+  overlay build copying the current helper/runtime files onto the prior local
+  base, so no Chrome/apt layers changed.
+- **Verified:** fresh container
+  `gbot-bot-cmxz7tvyzgf5xsm009shwng6r` runs `gbot/computer:local`; supervisor
+  `/computers/<containerId>/browser` `navigate`/`snapshot` to
+  `https://example.com` returned `ok:true`, title `Example Domain`; `purchase_check`
+  returned `ok:true` with `site:"example.com"`, `purchase:null`; no page-browser
+  or focus helper errors. Pre-existing running containers (e.g. team desktop)
+  keep the old image until recreated/booted.
+
 ### Pending / requested
 - **Vision bridge:** when the selected chat model lacks image capability, use a
   small local vision model (Inkling) to interpret attachments; show a purple/blue
