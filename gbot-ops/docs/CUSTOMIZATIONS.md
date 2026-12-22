@@ -1,6 +1,6 @@
 ﻿# TBA Customizations — OmniRoute & G-Bot
 
-Last updated: 2026-12-15
+Last updated: 2026-12-22
 
 This file is the standing inventory of local customizations that must survive
 upstream upgrades. Daily rebase/deploy work should re-apply every item here
@@ -84,20 +84,44 @@ nothing unverified is shipped.
 
 ## Local Qwen router (`qwen4-35b-a3b-obliterated`, `127.0.0.1:9931`)
 
+- **On-demand architecture (2026-12-22):** `gbot-ops\qwen-recovery\qwen-ondemand-proxy.mjs`
+  owns the stable public port `127.0.0.1:9931` (OmniRoute/OpenCode/G-Bot configs
+  stay unchanged). NInfer itself runs on the private port `127.0.0.1:9933` only
+  while needed. Static `GET`/`HEAD` discovery (`/health`, `/models`, `/v1/models`,
+  `/props`, `/__qwen/status`) is answered by the proxy and never wakes the GPU.
+  The first `POST` inference request spawns NInfer (cold load ~13.6-15 s); after
+  `QWEN_IDLE_MS` (default 300000 ms = 5 min) with no active requests the proxy
+  terminates it and frees the VRAM (~24.2 GiB used while loaded, ~400 MiB / ~23.9 GiB
+  free when stopped). NInfer also gets `--unload-idle-seconds` (idle + 60 s) as an
+  orphan safety net. `/__qwen/status` reports engine state/PID/active requests.
 - **Supervisor:** `gbot-ops\qwen-recovery\ensure-qwen.ps1`, launched windowless by
   `ensure-qwen.vbs` from scheduled task `TBA-Qwen-Router-Watchdog` (every 5 min,
-  `MultipleInstances=IgnoreNew`, 3-minute cap, hidden).
+  `MultipleInstances=IgnoreNew`, 3-minute cap, hidden). It supervises the proxy
+  only: if the proxy is healthy on 9931 it returns without touching 9933 (so a
+  loaded engine is not interrupted); it migrates a legacy always-on `infer-serve.exe`
+  off 9931 and cleans an orphaned engine on 9933 only when (re)starting the proxy.
+  It also keeps the 9932 Ollama-compat shim (`ollama-compat-proxy.mjs`) alive.
 - **Preset** `gbot-ops\qwen-recovery\models.ini`: `max-context = 32768`,
   `kv-capacity = 32768`, `max-concurrency = 2`, `kv-dtype = int8`,
-  `vision-residency = resident` (this model demands a resident vision tower —
-  `overlay` refuses to load), `load-on-startup = true`.
-- **Idle unload** `--unload-idle-seconds 86400` (was 900): avoids a ~14 s cold
-  load every 15 minutes.
+  `vision-residency = resident` (this model demands a resident vision tower -
+  `overlay` refuses to load), `load-on-startup = true`. The preset stays
+  `load-on-startup = true` for NInfer itself, but the proxy only launches the
+  process when an inference request arrives.
+- **Why on-demand:** keeps the RTX 3090 free for other work while OmniRoute,
+  OpenCode and G-Bot still see a live local catalog, and the G-Bot computer role
+  uses this vision model on demand without `gemini-3-flash-preview` errors.
 - **Measured effect:** state 937 MiB (was 3.75 GiB), WDDM spill 842 MiB (was
   ~16 GiB), 16,036-token prefill 8.3 s at ~1.93k tok/s (was ~100 s / ~175 tok/s),
-  startup load 13.8 s (was 45.4 s). A 17k-token G-Bot prompt now finishes well
-  inside OmniRoute's 95 s content-stall window.
-- **Port ownership:** only the Qwen router may bind 9931. Leave
+  startup load 13.6-13.8 s cold (was 45.4 s). A 17k-token G-Bot prompt now
+  finishes well inside OmniRoute's 95 s content-stall window. Verified 2026-12-22:
+  static endpoints do not spawn NInfer; first inference cold-starts it; idle
+  timeout logs `stopping engine (idle for 300s, pid ...)` and frees VRAM; a G-Bot
+  computer-mode run served screenshot-bearing requests through OmniRoute/llama-cpp
+  Qwen4 with no `gemini-3-flash-preview`/`model_not_found` error.
+- **Logs:** proxy lifecycle `C:\Users\TBA\.omniroute\logs\qwen-9931.err`; NInfer
+  request/engine log `C:\Users\TBA\.omniroute\logs\qwen-engine-9933.err`.
+- **Port ownership:** only the Qwen router may bind 9931 (now the proxy) and only
+  the proxy owns private engine port 9933; 9932 is the Ollama-compat shim. Leave
   `Inkling llama-server autostart` Disabled (it also targets 9931).
 
 ## G-Bot / Rakazo customizations (`ops/custom-rebase-*` worktrees)

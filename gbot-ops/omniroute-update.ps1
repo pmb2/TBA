@@ -78,6 +78,8 @@ function Hold([string]$reason, [string]$head) {
 # This host needs a DACL-safe SWC cache and the webpack backend.
 $env:SWC_NATIVE_BINDING_CACHE = 'C:\ProgramData\swc-cache-omniroute'
 $env:OMNIROUTE_USE_TURBOPACK = '0'
+# Scheduled tasks run without the user's npm directory on PATH; nested npm scripts need it too.
+$env:Path = "C:\Program Files\nodejs;C:\Users\TBA\AppData\Roaming\npm;$env:Path"
 
 function Test-Omni([int]$seconds = 90) {
   $deadline = (Get-Date).AddSeconds($seconds)
@@ -116,7 +118,7 @@ if ($merge -ne 0) {
 
 $new = (git -C $repo rev-parse HEAD).Trim()
 $deployed = if (Test-Path $markerFile) { (Get-Content -LiteralPath $markerFile -Raw).Trim() } else { '' }
-if (-not $ForceBuild -and ($new -eq $head -or $new -eq $deployed)) {
+if (-not $ForceBuild -and ($new -eq $deployed)) {
   Write-SyncLog "up to date $new"
   Write-UpdateStatus 'current' $new ''
   exit 0
@@ -143,8 +145,13 @@ if (Test-Path $liveData) {
 }
 if (Test-Path $build) { Rename-Item -LiteralPath $build -NewName '.build.previous' }
 
+$nodeExe = 'C:\Program Files\nodejs\node.exe'
 Push-Location $repo
-try { $buildCode = Invoke-Logged { npm run build } } finally { Pop-Location }
+try {
+  $buildCode = Invoke-Logged { & $nodeExe scripts/check/check-native-deps.mjs }
+  if ($buildCode -eq 0) { $buildCode = Invoke-Logged { & $nodeExe scripts/build/build-next-isolated.mjs } }
+  if ($buildCode -eq 0) { $buildCode = Invoke-Logged { & $nodeExe scripts/build/colocate-standalone.mjs } }
+} finally { Pop-Location }
 $built = $buildCode -eq 0 -and (Test-Path (Join-Path $build 'next\standalone\server.js'))
 
 if (-not $built) {
