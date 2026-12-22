@@ -178,8 +178,12 @@ nothing unverified is shipped.
   `/computers/<containerId>/browser` `navigate`/`snapshot` to
   `https://example.com` returned `ok:true`, title `Example Domain`; `purchase_check`
   returned `ok:true` with `site:"example.com"`, `purchase:null`; no page-browser
-  or focus helper errors. Pre-existing running containers (e.g. team desktop)
-  keep the old image until recreated/booted.
+  or focus helper errors. Full G-Bot run `cmxzbi0s0004u06o7eoypitw9` then used
+  `Browser navigate` + `Browser snapshot` on the fresh container and answered
+  with the exact H1 `Example Domain` and first body sentence; worker/API logs had
+  no `Page browser unavailable`, `purchase_page_unreadable`, or focus-helper
+  errors. Pre-existing running containers (e.g. team desktop) keep the old image
+  until recreated/booted.
 
 ### Pending / requested
 - **Vision bridge:** when the selected chat model lacks image capability, use a
