@@ -193,6 +193,28 @@ nothing unverified is shipped.
 - OpenCode/local-model backup path that does **not** depend on OmniRoute during
   self-upgrades; shut sessions down when finished.
 
+### Native app origin schemes: gbot:// and rakazo:// (2026-12-22)
+- The installed Rakazo Android app sends `Origin: rakazo://` (newer GBot builds send `gbot://`). Sign-in failed with `Invalid origin: rakazo://` / `INVALID_ORIGIN`.
+- `packages/auth/src/index.ts`: `APP_SCHEME_ORIGINS = ["gbot://", "rakazo://"]`, both spread into Better Auth `trustedOrigins`; `buildTrustedOrigins` filters both from listed origins. `EXACT_SCHEME_ORIGIN` (`gbot-exact://`) stays separate.
+- `apps/api/src/auth/trusted-origins.ts`: `isAppSchemeOrigin`, production/dev `mobileAuthOrigins` include both, `isTrustedOrigin` accepts both.
+- `apps/api/src/http/rpc-route.ts`: native bearer RPC requests accept either app-scheme origin.
+- `apps/api/src/app.ts`: CORS returns `env.webOrigin` for app-scheme origins (valid HTTP(S) `Access-Control-Allow-Origin`) and `isTrustedOrigin` gates trust.
+- Tests: `apps/api/src/auth/auth-origins.test.ts`, `apps/api/src/http/rpc-route.test.ts`, `packages/auth/src/index.test.ts` (50 tests passed on 2026-12-22).
+- Live verification: POST `/api/auth/sign-in/email` with `Origin: rakazo://` and `Origin: gbot://` returns `INVALID_EMAIL_OR_PASSWORD` for a probe (not `Invalid origin`), with `Access-Control-Allow-Origin: https://gbot.backus.agency` and no new `INVALID_ORIGIN` security event.
+- Canonical public host from container env is `https://gbot.backus.agency`; `gbot.bacus.agency` did not resolve in DNS (2026-12-22).
+
+### Hailey account separation and model providers (2026-12-22)
+- Hailey Belanger (`haileybelanger21@gmail.com`, user `Lh164jmFHfMnB4TG2aR0ICtCikNdDly0`) is fully separate from the owner (`RojbwlTxuwB2W53Vj5rn2tE3BsYnC6Fw`). Removed her from the owner org/space (`df8d6e089d7151d6d1a7307342d1c272` / `Paulie`); owner remains sole member with 30 bots. Bootstrapped her own workspace org/space `fa9f593b01df89c993687dd4693ae455` (`Personal`, slug `user-Lh164jmFHfMn`) with her own bot `Chief`, computer, thread, memory and settings. Do not re-add her to the owner's org.
+- Copied the owner's 7 model connections/secrets into Hailey's account as her own rows: secrets decrypted with `EncryptedSecretStore.load(ciphertext, recordId)`, re-sealed under fresh record IDs (`put`), stored with `userId=Hailey`, `spaceId=null`, `organizationId=null`, `kind="model"`, `modelDisplay` regenerated from new ciphertext. Copied 5 `user_model_preferences` and 13 `user_model_role_choices` with credential ID mapping (NULLs preserved). Her `main` position 0 is Qwen4 (`llama-cpp/qwen4-35b-a3b-obliterated`) via her mapped OmniRoute credential; all owner provider models are available.
+- Script: `gbot-ops\hailey-models-20261222\copy-hailey-models.ts` (idempotent by provider+label; run in `rakazo-api-1` from `/app/apps/api` with `node --import tsx`).
+- Upgrade rule: credentials stay personal to each account; re-encrypt/copy secrets instead of sharing an organization. Never log plaintext keys or re-expose vault values.
+
+### Live deployment record (2026-12-22)
+- Built `gbot-app:fix-20261222` from `C:\Users\TBA\gbot-ops\rakazo-fix-20261222` (commit `8686920407` on top of `b9fb33d181`); pre-deploy DB dump verified at `C:\Users\TBA\gbot-backups\rakazo-pre-deploy-20261222-204651.dump`.
+- Migrate exit 0; recreated `rakazo-api-1`, `rakazo-web-1`, `rakazo-worker-1` on `gbot-app:fix-20261222`; supervisor unchanged `rakazo-supervisor:a5dc969b830e`. Updated `C:\Users\TBA\rakazo\.env` `GBOT_IMAGE_TAG=fix-20261222` and `gbot-ops\last-good.json` appImage.
+- Verified local `/health` 200, public `https://gbot.backus.agency` 200, `Origin: rakazo://` sign-in origin accepted, Hailey isolation intact, owner credentials/preferences/roles unchanged.
+- Regenerated `scripts/custom/patches/gbot-custom.patch` in `Projects\rakazo` from `dcaacf3727..8686920407` = 74 files, 2629 insertions, 170 deletions.
+
 ## Scheduled tasks (windowless)
 
 - `G-Bot OmniRoute Update` and `G-Bot Upstream Sync` run with
