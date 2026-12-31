@@ -2,7 +2,7 @@ param([switch]$ForceBuild)
 
 # Keeps the local OmniRoute deployment branch current with the upstream release
 # line. Every run:
-#   1. fetch origin and merge origin/release/v3.8.56 into the checked-out
+#   1. fetch origin and merge origin/release/v3.8.57 into the checked-out
 #      branch (a conflicted merge is aborted and the run holds)
 #   2. npm install when the lockfile moved (or with -ForceBuild)
 #   3. snapshot the live data dir, then build with the hardened SWC cache and
@@ -15,7 +15,7 @@ param([switch]$ForceBuild)
 $ErrorActionPreference = 'Continue'
 $repo = 'C:\Users\TBA\OmniRoute'
 $service = 'OmniRoute'
-$releaseRef = 'release/v3.8.56'
+$releaseRef = 'release/v3.8.57'
 $log = 'C:\Users\TBA\gbot-ops\omniroute-update.log'
 $statusFile = 'C:\Users\TBA\gbot-ops\omniroute-update-status.json'
 $markerFile = 'C:\Users\TBA\gbot-ops\omniroute-deployed.txt'
@@ -124,7 +124,8 @@ if (-not $ForceBuild -and ($new -eq $deployed)) {
   exit 0
 }
 
-$lockChanged = git -C $repo diff --name-only "$head..$new" |
+$compareFrom = if ($deployed -and $deployed -ne $new) { $deployed } else { $head }
+$lockChanged = git -C $repo diff --name-only "$compareFrom..$new" |
   Select-String -Pattern '^(package-lock.json|package.json)$'
 if ($lockChanged -or $ForceBuild) {
   Push-Location $repo
@@ -134,6 +135,13 @@ if ($lockChanged -or $ForceBuild) {
 
 if (Test-Path $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue }
 Stop-Service $service -Force -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 30; $i++) {
+  if ((Get-Service $service -ErrorAction SilentlyContinue).Status -eq 'Stopped') { break }
+  Start-Sleep -Seconds 1
+}
+if ((Get-Service $service -ErrorAction SilentlyContinue).Status -ne 'Stopped') {
+  Hold 'service did not stop; refusing to rebuild locked files' $new
+}
 
 $liveData = Join-Path $build 'next\standalone\data'
 if (Test-Path $liveData) {
